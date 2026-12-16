@@ -10,7 +10,27 @@ export interface BbrFileProcessor {
   clearError: () => void;
 }
 
-export const useBbrFileProcessor = (): BbrFileProcessor => {
+const extractReplayPayload = (content: string): string => {
+  const trimmed = content.trim();
+  if (!trimmed.startsWith("{")) {
+    return trimmed;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error("Replay file looks like JSON but could not be parsed.");
+  }
+
+  const replayData = (parsed as { replayData?: unknown }).replayData;
+  if (typeof replayData !== "string" || !replayData) {
+    throw new Error("Replay file is missing the replayData field.");
+  }
+  return replayData.trim();
+};
+
+export const useBbrFileProcessor =(): BbrFileProcessor => {
   const isLoading = ref(false);
   const error = ref<string | null>(null);
 
@@ -26,15 +46,24 @@ export const useBbrFileProcessor = (): BbrFileProcessor => {
       // Decode the file
       const decoded = await decodeBase64File(file);
 
+      // Newer BBR files are JSON with the compressed replay in `replayData`;
+      // older files are the base64 payload on its own.
+      const payload = extractReplayPayload(decoded);
+
       // Unzip the file
-      const unzipped = await unzipFile(decoded);
+      const unzipped = await unzipFile(payload);
 
       // Recursive base64 decode on the XML string
       const processedXML = await processXML(unzipped);
 
       return processedXML;
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : "Unknown error occurred";
+      const errorMessage =
+        err instanceof Error
+          ? err.message
+          : typeof err === "string"
+            ? err
+            : "Unknown error occurred";
       error.value = errorMessage;
       console.error("Error processing BBR file:", err);
       throw err;
